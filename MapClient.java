@@ -1,99 +1,113 @@
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
+import java.util.HashMap;
 
 public class MapClient {
-
-    private static final int COLONNE = 10;
-    private static final int RIGHE = 10;
-
-    private static final int TRATTE = 3;
+    private static final String HOST = "127.0.0.1";
+    private static final int PORTA = 9000;
 
     public static void main(String[] args) throws IOException {
-        int colonne = args.length > 0 ? Integer.parseInt(args[0]) : COLONNE;
-        int righe = args.length > 1 ? Integer.parseInt(args[1]) : RIGHE;
+        int personaggio = args.length > 0
+                ? Integer.parseInt(args[0])
+                : 0;
 
-        Map mappa = costruisciMappa(colonne, righe);
+        if (personaggio < 0 || personaggio > 2) {
+            throw new IllegalArgumentException(
+                    "Il personaggio deve essere 0, 1 o 2");
+        }
 
-        Client client = new Client();
-        client.start();
+        try (Client client = new Client()) {
+            client.start(HOST, PORTA);
 
-        try {
-            int[] start = leggiPosizione(client.readMessage(), "START");
-            String corrente = NodeMap.buildId(start[1], start[0]);
-            if (mappa.getGridNode(corrente) == null) {
-                throw new IllegalStateException("Posizione iniziale fuori dalla mappa: " + corrente);
+            DungeonMap mappa = client.login(personaggio);
+
+            System.out.println("Personaggio " + personaggio + " collegato.");
+            Thread.sleep(1000);
+            System.out.println("Mappa ricevuta:");
+            System.out.println(mappa);
+
+            if (mappa.getNodes().isEmpty()) {
+                throw new IllegalStateException("La mappa non contiene nodi");
             }
-            System.out.println("START in colonna " + start[0] + ", riga " + start[1]);
+
+            // Secondo argomento facoltativo: nodo di partenza dell'MST.
+            String radice = args.length > 1
+                    ? args[1]
+                    : mappa.getNodes().get(0);
+
+            if (!mappa.containsNode(radice)) {
+                throw new IllegalArgumentException(
+                        "La radice non è presente nella mappa: " + radice);
+            }
+
+            GraphNotOriented<String> mst = mappa.minimumSpanningTreeFrom(radice);
+
+            System.out.println();
+            System.out.println("Minimum spanning tree con radice " + radice + ":");
+            System.out.println(mst);
 
             Random random = new Random();
+            List<String> nodi = mappa.getNodes();
 
-            for (int tratta = 1; tratta <= TRATTE; tratta++) {
-                String destinazione = scegliDestinazione(colonne, righe, corrente, random);
-                String[] percorso = mappa.dijkstra(corrente, destinazione);
-                NodeMap dest = mappa.getGridNode(destinazione);
+            String posizione = mappa.containsNode("0000") ? "0000" : radice;
 
-                System.out.println("Tratta " + tratta + "/" + TRATTE + ": da " + corrente
-                        + " a " + destinazione + " in " + (percorso.length - 1) + " passi");
+            System.out.println("Posizione iniziale: " + posizione);
 
-                if (percorso.length == 0) {
-                    throw new IllegalStateException("Destinazione non raggiungibile: " + destinazione);
+            while (true) {
+                HashMap<String, Distance<String>> distanze =
+                        mappa.distancesFrom(posizione);
+
+                List<String> destinazioniRaggiungibili = new ArrayList<>();
+                for (String nodo : nodi) {
+                    Distance<String> distanza = distanze.get(nodo);
+
+                    if (!nodo.equals(posizione)
+                            && distanza != null
+                            && distanza.getDistance() != Float.POSITIVE_INFINITY) {
+                        destinazioniRaggiungibili.add(nodo);
+                    }
                 }
 
-                String risposta = null;
-                for (int i = 1; i < percorso.length; i++) {
-                    NodeMap passo = mappa.getGridNode(percorso[i]);
-                    risposta = client.sendMessage("move," + passo.getColonna() + "," + passo.getRiga());
-                    System.out.println("  move " + passo.getColonna() + "," + passo.getRiga() + " -> " + risposta);
+                if (destinazioniRaggiungibili.isEmpty()) {
+                    System.out.println("Nessun altro nodo raggiungibile da " + posizione + ".");
+                    break;
                 }
 
-                int[] ok = leggiPosizione(risposta, "OK");
-                if (ok[0] != dest.getColonna() || ok[1] != dest.getRiga()) {
-                    throw new IllegalStateException("Il server conferma una posizione diversa da " + destinazione
-                            + ": " + risposta);
+                String destinazione = destinazioniRaggiungibili.get(
+                        random.nextInt(destinazioniRaggiungibili.size()));
+
+                List<String> percorso = mappa.shortestPath(posizione, destinazione);
+                if (percorso.size() < 2) {
+                    System.out.println("Percorso non valido da "
+                            + posizione + " a " + destinazione + "; termino.");
+                    break;
                 }
-                corrente = destinazione;
+
+                System.out.println("Destinazione casuale: " + destinazione);
+
+                for (int i = 1; i < percorso.size(); i++) {
+                    NodeMap passo = new NodeMap(percorso.get(i));
+                    String comando = "move,"
+                            + passo.getColonna() + ","
+                            + passo.getRiga();
+
+                    String risposta = client.sendCommand(comando);
+                    System.out.println(comando + " -> " + risposta);
+
+                    posizione = percorso.get(i);
+
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
             }
-
-            System.out.println("Fatto: raggiunte " + TRATTE + " destinazioni");
-        } finally {
-            client.stopConnection();
+        } catch (InterruptedException e) {
+            throw new RuntimeException(e);
         }
-    }
-
-
-    private static Map costruisciMappa(int colonne, int righe) {
-        Map mappa = new Map();
-        for (int r = 0; r < righe; r++) {
-            for (int c = 0; c < colonne; c++) {
-                mappa.addNode(r, c);
-            }
-        }
-        for (int r = 0; r < righe; r++) {
-            for (int c = 0; c < colonne; c++) {
-                String id = NodeMap.buildId(r, c);
-                if (c + 1 < colonne) mappa.addEdge(id, NodeMap.buildId(r, c + 1));
-                if (r + 1 < righe) mappa.addEdge(id, NodeMap.buildId(r + 1, c));
-            }
-        }
-        return mappa;
-    }
-
-    private static String scegliDestinazione(int colonne, int righe, String corrente, Random random) {
-        String dest;
-        do {
-            dest = NodeMap.buildId(random.nextInt(righe), random.nextInt(colonne));
-        } while (dest.equals(corrente));
-        return dest;
-    }
-
-    private static int[] leggiPosizione(String messaggio, String tipoAtteso) {
-        if (messaggio == null) {
-            throw new IllegalStateException("Connessione chiusa dal server (atteso " + tipoAtteso + ")");
-        }
-        String[] parti = messaggio.trim().split(",");
-        if (parti.length != 3 || !parti[0].trim().equalsIgnoreCase(tipoAtteso)) {
-            throw new IllegalStateException("Messaggio inatteso (atteso " + tipoAtteso + ",colonna,riga): " + messaggio);
-        }
-        return new int[] { Integer.parseInt(parti[1].trim()), Integer.parseInt(parti[2].trim()) };
     }
 }
