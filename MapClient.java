@@ -1,24 +1,11 @@
 import java.io.IOException;
 import java.util.Random;
 
-/**
- * Client per il server sulla porta 9000.
- *
- * 1. Riceve START,colonna,riga (posizione iniziale).
- * 2. Sceglie una destinazione a caso, calcola lo shortest path (Dijkstra) sul grafo
- *    della mappa e invia un comando move,colonna,riga per ogni passo del percorso.
- * 3. All'arrivo il server risponde OK,colonna,riga.
- * 4. Ripete i punti 2-3 per TRATTE volte (la prima destinazione piu' le successive).
- *
- * Uso: java MapClient [colonne] [righe]
- */
 public class MapClient {
 
-    // dimensioni della mappa (il server non le comunica: vanno impostate o passate da riga di comando)
     private static final int COLONNE = 10;
     private static final int RIGHE = 10;
 
-    // numero di destinazioni da raggiungere
     private static final int TRATTE = 3;
 
     public static void main(String[] args) throws IOException {
@@ -31,7 +18,6 @@ public class MapClient {
         client.start();
 
         try {
-            // messaggio iniziale START,colonna,riga
             int[] start = leggiPosizione(client.readMessage(), "START");
             String corrente = NodeMap.buildId(start[1], start[0]);
             if (mappa.getGridNode(corrente) == null) {
@@ -53,7 +39,6 @@ public class MapClient {
                     throw new IllegalStateException("Destinazione non raggiungibile: " + destinazione);
                 }
 
-                // percorso[0] e' la posizione attuale: si parte dal secondo nodo
                 String risposta = null;
                 for (int i = 1; i < percorso.length; i++) {
                     NodeMap passo = mappa.getGridNode(percorso[i]);
@@ -61,7 +46,6 @@ public class MapClient {
                     System.out.println("  move " + passo.getColonna() + "," + passo.getRiga() + " -> " + risposta);
                 }
 
-                // l'ultima risposta deve essere OK,colonna,riga della destinazione
                 int[] ok = leggiPosizione(risposta, "OK");
                 if (ok[0] != dest.getColonna() || ok[1] != dest.getRiga()) {
                     throw new IllegalStateException("Il server conferma una posizione diversa da " + destinazione
@@ -76,7 +60,7 @@ public class MapClient {
         }
     }
 
-    /** Mappa a griglia colonne x righe, tutte le celle collegate alle 4 vicine. */
+
     private static Map costruisciMappa(int colonne, int righe) {
         Map mappa = new Map();
         for (int r = 0; r < righe; r++) {
@@ -94,7 +78,6 @@ public class MapClient {
         return mappa;
     }
 
-    /** Cella a caso diversa da quella in cui ci si trova. */
     private static String scegliDestinazione(int colonne, int righe, String corrente, Random random) {
         String dest;
         do {
@@ -103,7 +86,6 @@ public class MapClient {
         return dest;
     }
 
-    /** Legge "TIPO,colonna,riga" e ritorna {colonna, riga}. */
     private static int[] leggiPosizione(String messaggio, String tipoAtteso) {
         if (messaggio == null) {
             throw new IllegalStateException("Connessione chiusa dal server (atteso " + tipoAtteso + ")");

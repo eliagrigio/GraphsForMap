@@ -20,12 +20,10 @@ public class Client {
         in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
     }
 
-    /** Legge una riga inviata dal server (es. il messaggio START iniziale). */
     public String readMessage() throws IOException {
         return in.readLine();
     }
 
-    /** Invia una riga al server e ritorna la sua risposta. */
     public String sendMessage(String msg) throws IOException {
         out.println(msg);
         String resp = in.readLine();

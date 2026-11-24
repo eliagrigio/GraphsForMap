@@ -1,6 +1,4 @@
-/**
- * Nodo di una mappa a griglia: identificativo "ccrr" + posizione (riga, colonna).
- */
+
 public class NodeMap {
 
     private final String id;
@@ -26,12 +24,10 @@ public class NodeMap {
         this.riga = Integer.parseInt(id.substring(2, 4));
     }
 
-    /** Costruisce l'id "ccrr" da riga e colonna. */
     public static String buildId(int riga, int colonna) {
         return pad2(colonna) + pad2(riga);
     }
 
-    /** Numero 0..99 su due cifre (es. 5 -> "05"). */
     private static String pad2(int n) {
         if (n < 10) {
             return "0" + n;
