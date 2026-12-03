@@ -1,14 +1,13 @@
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
-import java.util.HashMap;
 
 public class MapClient {
-    private static final String HOST = "127.0.0.1";
+
+    private static final String HOST = "192.168.4.43";
     private static final int PORTA = 9000;
 
     public static void main(String[] args) throws IOException {
+
         int personaggio = args.length > 0
                 ? Integer.parseInt(args[0])
                 : 0;
@@ -19,95 +18,231 @@ public class MapClient {
         }
 
         try (Client client = new Client()) {
+
+            // Connessione e login
             client.start(HOST, PORTA);
 
             DungeonMap mappa = client.login(personaggio);
 
-            System.out.println("Personaggio " + personaggio + " collegato.");
-            Thread.sleep(1000);
+            System.out.println(
+                    "Personaggio " + personaggio + " collegato.");
+
             System.out.println("Mappa ricevuta:");
             System.out.println(mappa);
 
             if (mappa.getNodes().isEmpty()) {
-                throw new IllegalStateException("La mappa non contiene nodi");
+                throw new IllegalStateException(
+                        "La mappa non contiene nodi");
             }
 
-            // Secondo argomento facoltativo: nodo di partenza dell'MST.
-            String radice = args.length > 1
-                    ? args[1]
-                    : mappa.getNodes().get(0);
+            // Ricezione START,c,r
+            String messaggio = client.readMessage();
 
-            if (!mappa.containsNode(radice)) {
-                throw new IllegalArgumentException(
-                        "La radice non è presente nella mappa: " + radice);
+            if (messaggio == null || !messaggio.startsWith("START,")) {
+                throw new IOException(
+                        "Atteso START,c,r, ricevuto: " + messaggio);
             }
 
-            GraphNotOriented<String> mst = mappa.minimumSpanningTreeFrom(radice);
+            String[] startParti = messaggio.split(",");
 
-            System.out.println();
-            System.out.println("Minimum spanning tree con radice " + radice + ":");
-            System.out.println(mst);
+            if (startParti.length != 3) {
+                throw new IOException(
+                        "Messaggio START non valido: " + messaggio);
+            }
 
-            Random random = new Random();
-            List<String> nodi = mappa.getNodes();
+            int colonna = Integer.parseInt(startParti[1]);
+            int riga = Integer.parseInt(startParti[2]);
 
-            String posizione = mappa.containsNode("0000") ? "0000" : radice;
+            String posizione = NodeMap.buildId(riga, colonna);
 
-            System.out.println("Posizione iniziale: " + posizione);
+            if (!mappa.containsNode(posizione)) {
+                throw new IOException(
+                        "Posizione iniziale non presente nella mappa: "
+                                + posizione);
+            }
 
+            System.out.println(
+                    "Posizione iniziale: " + posizione);
+
+            // Ciclo principale: ricezione degli obiettivi
             while (true) {
-                HashMap<String, Distance<String>> distanze =
-                        mappa.distancesFrom(posizione);
 
-                List<String> destinazioniRaggiungibili = new ArrayList<>();
-                for (String nodo : nodi) {
-                    Distance<String> distanza = distanze.get(nodo);
+                String target = client.readMessage();
 
-                    if (!nodo.equals(posizione)
-                            && distanza != null
-                            && distanza.getDistance() != Float.POSITIVE_INFINITY) {
-                        destinazioniRaggiungibili.add(nodo);
-                    }
+                if (target == null) {
+                    throw new IOException(
+                            "Connessione chiusa dal server");
                 }
 
-                if (destinazioniRaggiungibili.isEmpty()) {
-                    System.out.println("Nessun altro nodo raggiungibile da " + posizione + ".");
+                String[] targetParti = target.split(",");
+
+                if (targetParti.length != 3
+                        || !targetParti[0].equals("TARGET")) {
+                    throw new IOException(
+                            "Messaggio TARGET non valido: " + target);
+                }
+
+                colonna = Integer.parseInt(targetParti[1]);
+                riga = Integer.parseInt(targetParti[2]);
+
+                String destinazione =
+                        NodeMap.buildId(riga, colonna);
+
+                System.out.println();
+                System.out.println(
+                        "Nuovo obiettivo: " + destinazione);
+
+                // Controllo dell'obiettivo
+                if (!mappa.containsNode(destinazione)) {
+                    System.out.println(
+                            "Obiettivo fuori dalla mappa: "
+                                    + destinazione);
                     break;
                 }
 
-                String destinazione = destinazioniRaggiungibili.get(
-                        random.nextInt(destinazioniRaggiungibili.size()));
+                // Obiettivo già raggiunto
+                if (posizione.equals(destinazione)) {
+                    System.out.println(
+                            "L'obiettivo coincide con la posizione corrente.");
+                    continue;
+                }
 
-                List<String> percorso = mappa.shortestPath(posizione, destinazione);
-                if (percorso.size() < 2) {
-                    System.out.println("Percorso non valido da "
-                            + posizione + " a " + destinazione + "; termino.");
+                // Calcolo del percorso più breve
+                List<String> percorso =
+                        mappa.shortestPath(posizione, destinazione);
+
+                if (percorso == null || percorso.size() < 2) {
+                    System.out.println(
+                            "Nessun percorso disponibile da "
+                                    + posizione + " a " + destinazione);
                     break;
                 }
 
-                System.out.println("Destinazione casuale: " + destinazione);
+                System.out.println("Percorso: " + percorso);
 
+                boolean nuovoTarget = false;
+
+                // Esecuzione del percorso
                 for (int i = 1; i < percorso.size(); i++) {
-                    NodeMap passo = new NodeMap(percorso.get(i));
+
+                    String prossimoNodo = percorso.get(i);
+
+                    NodeMap passo = new NodeMap(prossimoNodo);
+
                     String comando = "move,"
                             + passo.getColonna() + ","
                             + passo.getRiga();
 
-                    String risposta = client.sendCommand(comando);
-                    System.out.println(comando + " -> " + risposta);
+                    String risposta =
+                            client.sendCommand(comando);
 
-                    posizione = percorso.get(i);
+                    System.out.println(
+                            comando + " -> " + risposta);
+
+                    if (risposta == null) {
+                        throw new IOException(
+                                "Connessione chiusa dal server");
+                    }
+
+                    String[] rispostaParti =
+                            risposta.split(",");
+
+                    if (rispostaParti.length != 3) {
+                        throw new IOException(
+                                "Risposta non valida: " + risposta);
+                    }
+
+                    String stato = rispostaParti[0];
+
+                    // Coordinate restituite dal server
+                    int nuovaColonna =
+                            Integer.parseInt(rispostaParti[1]);
+
+                    int nuovaRiga =
+                            Integer.parseInt(rispostaParti[2]);
+
+                    String nuovaPosizione =
+                            NodeMap.buildId(nuovaRiga, nuovaColonna);
+
+                    switch (stato) {
+
+                        case "OK":
+
+                            posizione = nuovaPosizione;
+
+                            System.out.println(
+                                    "Posizione aggiornata: " + posizione);
+
+                            break;
+
+                        case "SUCCESS":
+
+                            posizione = nuovaPosizione;
+
+                            System.out.println(
+                                    "Obiettivo raggiunto!");
+
+                            System.out.println(
+                                    "Nuova posizione: " + posizione);
+
+                            // Il server invierà un nuovo TARGET
+                            nuovoTarget = true;
+
+                            break;
+
+                        case "FAIL":
+
+                            posizione = nuovaPosizione;
+
+                            System.out.println(
+                                    "Un altro personaggio ha raggiunto "
+                                            + "l'obiettivo.");
+
+                            System.out.println(
+                                    "Posizione aggiornata: " + posizione);
+
+                            // Il server invierà un nuovo TARGET
+                            nuovoTarget = true;
+
+                            break;
+
+                        case "ERROR":
+
+                            System.out.println(
+                                    "Movimento non valido: " + risposta);
+
+                            // La posizione non viene aggiornata:
+                            // il movimento non è stato eseguito.
+
+                            nuovoTarget = true;
+
+                            break;
+
+                        default:
+
+                            throw new IOException(
+                                    "Risposta sconosciuta dal server: "
+                                            + risposta);
+                    }
+
+                    if (nuovoTarget) {
+                        break;
+                    }
 
                     try {
                         Thread.sleep(500);
+
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         return;
                     }
                 }
             }
-        } catch (InterruptedException e) {
-            throw new RuntimeException(e);
+
+        } catch (NumberFormatException e) {
+
+            throw new IOException(
+                    "Coordinate ricevute dal server non valide", e);
         }
     }
 }

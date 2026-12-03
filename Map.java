@@ -2,7 +2,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 
 public class Map extends GraphOriented<String> {
-
     private final HashMap<String, NodeMap> gridNodes = new HashMap<>();
 
     @Override
